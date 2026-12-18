@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SOC Central (Demo)</title>
+<meta name="claude:search" content="SOC Central demo: a frontend-only SOC analyst dashboard with mock security alerts, overview charts, alert investigation drawers and a local incident tracker. Dark theme, clearly labeled as demo data.">
+<style>
+:root{--bg:#0a0b0d;--panel:#121417;--line:#23272d;--text:#e6e8eb;--muted:#8b929c;--med:#eab308}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;min-height:100vh}
+aside{width:220px;background:var(--panel);border-right:1px solid var(--line);padding:16px;position:sticky;top:0;height:100vh;flex-shrink:0}
+.brand{font-weight:700;font-size:16px;margin-bottom:6px}
+.demo{display:inline-block;font-size:10px;letter-spacing:.08em;color:var(--med);border:1px solid var(--med);padding:2px 6px;border-radius:4px;margin-bottom:20px}
+nav a{display:block;padding:8px 10px;border-radius:6px;color:var(--muted);text-decoration:none;margin-bottom:2px}
+nav a.on,nav a:hover{background:#1b1f25;color:var(--text)}
+main{flex:1;min-width:0;padding:20px 24px}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:14px;margin:0 0 10px}
+.sub{color:var(--muted);font-size:12px;margin-bottom:18px}
+.grid{display:grid;gap:12px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.two{grid-template-columns:1fr 1fr;margin-top:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
+.kpi{border-left:3px solid var(--c)}
+.kpi .v{font-size:26px;font-weight:700}
+.kpi .l{color:var(--muted);font-size:12px}
+.kpi .d{font-size:11px;color:var(--muted)}
+@media(max-width:900px){.two{grid-template-columns:1fr}aside{width:100%;height:auto;position:static}body{flex-direction:column}main{padding:14px}}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500;cursor:pointer;user-select:none;white-space:nowrap}
+tbody tr{cursor:pointer}tbody tr:hover{background:#171a1f}
+.tw{overflow-x:auto}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;border:1px solid currentColor;white-space:nowrap}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+input,select,textarea{background:#0d0f12;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit}
+textarea{width:100%;min-height:80px}
+button{background:#1b1f25;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer;font:inherit}
+button.pri{background:#2563eb;border-color:#2563eb}
+button:disabled{opacity:.4;cursor:default}
+.pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px;color:var(--muted);font-size:12px}
+.drawer{position:fixed;top:0;right:0;width:min(500px,100%);height:100vh;background:var(--panel);border-left:1px solid var(--line);padding:18px;overflow:auto;box-shadow:-8px 0 24px rgba(0,0,0,.4);display:none;z-index:10}
+.drawer.open{display:block}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;margin:0 0 14px}
+dt{color:var(--muted)}dd{margin:0;word-break:break-all}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1b1f25;border:1px solid var(--line);padding:10px 14px;border-radius:6px;z-index:20}
+.empty{color:var(--muted);text-align:center;padding:24px}
+.legend{font-size:12px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap;margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:middle}
+.row{padding:6px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.lbl{font-size:12px;color:var(--muted)}
+</style></head>
+<body>
+<aside>
+  <div class="brand">SOC Central</div>
+  <span class="demo">DEMO MODE</span>
+  <nav>
+    <a href="#overview" data-r="overview">Overview</a>
+    <a href="#alerts" data-r="alerts">Security Alerts</a>
+    <a href="#incidents" data-r="incidents">Incidents</a>
+  </nav>
+</aside>
+<main><div id="app"></div></main>
+<div id="drawer" class="drawer"></div>
+<script>
+const SEVS=['critical','high','medium','low','informational'];
+const SC={critical:'#ef4444',high:'#f97316',medium:'#eab308',low:'#3b82f6',informational:'#9ca3af'};
+const STATUSES=['Open','Investigating','Resolved','False Positive'];
+const INC_STATUSES=['New','Investigating','Contained','Resolved','Closed'];
+const COLS=[['ts','Timestamp'],['id','Alert ID'],['sev','Severity'],['type','Type'],['desc','Description'],['srcIp','Source IP'],['host','Hostname'],['status','Status']];
+const NOW=Date.parse('2026-12-18T14:00:00Z');
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const jget=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
+const jset=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const fmt=t=>new Date(t).toISOString().replace('T',' ').slice(0,16)+' UTC';
+const sevPill=s=>`<span class="pill" style="color:${SC[s]}">${s}</span>`;
+const toast=m=>{const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),2200)};
+
+const MITRE={T1486:'Data Encrypted for Impact',T1059:'Command and Scripting Interpreter','T1059.001':'PowerShell',T1110:'Brute Force','T1110.001':'Password Guessing',T1046:'Network Service Discovery',T1041:'Exfiltration Over C2 Channel',T1190:'Exploit Public-Facing Application','T1071.004':'Application Layer Protocol: DNS','T1548.003':'Sudo and Sudo Caching','T1053.005':'Scheduled Task','T1003.001':'LSASS Memory','T1547.001':'Registry Run Keys / Startup Folder',T1204:'User Execution'};
+const RECS={Malware:'Isolate host, hash and quarantine the binary, check parent chain and persistence keys, sweep the fleet for the same hash.',
+'Suspicious PowerShell':'Decode the encoded command, pull script block logs, identify download URLs and check them against threat intel.',
+'Brute Force':'Confirm whether any attempt succeeded, rate-limit or block the source, review the account for unusual logons afterward.',
+'Port Scanning':'Verify whether the source is an authorized scanner, block at the perimeter if not, review hosts reached for exposed services.',
+'Data Exfiltration':'Identify the process and user, block the destination, determine what data left and scope the affected account.',
+'Web Attack':'Review WAF and application logs for successful payloads, validate input handling, check for follow-on access.',
+'DNS Anomaly':'Check domain reputation and age, correlate with the querying process, look for beaconing intervals.',
+'File Modification':'Compare the file against a known-good baseline, identify the modifying user and session, review auth logs.'};
+const RESP={critical:['Isolate affected endpoints.','Preserve volatile memory and disk artifacts.','Reset credentials for accounts seen on the host.','Notify the incident response lead.'],
+high:['Contain the affected endpoint.','Review related authentication events.','Hunt for lateral movement from the host.'],
+medium:['Validate activity with the asset owner.','Monitor the source for recurrence.'],
+low:['Document findings and close if benign.'],informational:['Document and close if benign.']};
+
+const RAW=[
+[10,'critical','Malware','Ransomware-family hash matched on execution from temp directory','10.20.4.17','WS-FIN-07','svchost_upd.exe','T1486','R-2041','Investigating'],
+[25,'high','Suspicious PowerShell','Encoded PowerShell with download cradle','10.20.4.17','WS-FIN-07','powershell.exe','T1059.001','R-1187','Open'],
+[41,'high','Brute Force','47 failed RDP logons in 3 minutes','198.51.100.23','SRV-DC-01','-','T1110','R-0412','Open'],
+[58,'medium','Port Scanning','Horizontal scan across 254 hosts on TCP/445','192.0.2.88','SRV-FILE-02','-','T1046','R-0877','Investigating'],
+[73,'high','Data Exfiltration','2.3 GB outbound over HTTPS to unrecognized host','10.20.7.4','LNX-DEV-03','curl','T1041','R-1502','Open'],
+[96,'low','DNS Anomaly','High-entropy subdomain queries to rare TLD','10.20.2.61','WS-HR-12','svchost.exe','T1071.004','R-2210','Resolved'],
+[120,'medium','Web Attack','SQL injection pattern in login parameter','203.0.113.9','WEB-01','nginx','T1190','R-0644','Investigating'],
+[140,'medium','File Modification','Unauthorized change to /etc/sudoers','10.20.9.12','LNX-WEB-02','vim','T1548.003','R-3001','Open'],
+[160,'informational','Brute Force','Single failed SSH login for root','203.0.113.77','LNX-WEB-02','sshd','T1110','R-0412','Open'],
+[200,'high','Malware','Suspicious persistence via new scheduled task','10.20.4.31','WS-ENG-22','schtasks.exe','T1053.005','R-1620','Open'],
+[260,'critical','Malware','LSASS memory access by unsigned dump utility','10.20.4.31','WS-ENG-22','procdump64.exe','T1003.001','R-1755','Investigating'],
+[320,'medium','Port Scanning','Sequential port sweep from a single host','10.20.6.200','WS-QA-05','nmap.exe','T1046','R-0877','Resolved'],
+[400,'low','DNS Anomaly','Burst of NXDOMAIN responses','10.20.2.61','WS-HR-12','svchost.exe','T1071.004','R-2210','Resolved'],
+[480,'high','Suspicious PowerShell','Script block containing credential-harvesting keywords','10.20.4.31','WS-ENG-22','powershell.exe','T1059.001','R-1190','Open'],
+[600,'low','File Modification','Startup entry added by installer','10.20.8.40','WS-ACC-09','setup.exe','T1547.001','R-3110','False Positive'],
+[900,'medium','Brute Force','Repeated failed logons on VPN gateway','198.51.100.61','VPN-GW-01','vpnd','T1110.001','R-0415','Investigating']];
+const TYPES=[...new Set(RAW.map(r=>r[2]))];
+
+let ALERTS=RAW.map((r,i)=>{const [m,sev,type,desc,src,host,proc,mitre,rule,status]=r;const os=/^(LNX|WEB)/.test(host)?'Linux':'Windows';
+ return{id:'ALT-'+String(i+1).padStart(4,'0'),ts:NOW-m*60000,sev,type,desc,srcIp:src,dstIp:type==='Data Exfiltration'?'203.0.113.200':'10.20.0.5',host,os,proc,pid:1200+i*37,parent:os==='Windows'?'explorer.exe':'bash',mitre,rule,status,source:'Endpoint agent (Sysmon/auditd)',raw:JSON.stringify({rule,agent:host,image:proc,description:desc,severity:sev})};});
+const STAT=jget('socc.alertStatus',{});
+ALERTS.forEach(a=>{a.status=STAT[a.id]||a.status});
+let NOTES=jget('socc.alertNotes',{});
+
+const SEED=[{id:'INC-2026-001',title:'Suspected ransomware precursor on WS-FIN-07',sev:'critical',status:'Investigating',analyst:'M. Adel',host:'WS-FIN-07',srcIp:'10.20.4.17',desc:'Ransomware-family hash executed from a temp directory, followed by encoded PowerShell with a download cradle.',alerts:['ALT-0001','ALT-0002'],created:NOW-7200000,log:[{t:NOW-7200000,kind:'system',text:'Incident created from ALT-0001 and ALT-0002.'},{t:NOW-5400000,kind:'status',text:'Status changed to Investigating.'},{t:NOW-5000000,kind:'note',text:'Endpoint isolated from the network pending hash analysis.'}]}];
+let INC=jget('socc.incidents',null)||SEED;
+const saveInc=()=>jset('socc.incidents',INC);
+
+let VIEW='overview',OPEN=null,rangeH=24,SORT={k:'ts',d:-1},PAGE=1,F={q:'',sev:'',type:'',status:'',src:'',host:'',time:''};
+
+function kpi(l,v,d,c){return `<div class="card kpi" style="--c:${c}"><div class="l">${l}</div><div class="v">${v}</div><div class="d">${d}</div></div>`}
+function barRow(label,n,max,color){return `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;font-size:12px"><span>${esc(label)}</span><span>${n}</span></div><div style="background:#1b1f25;height:8px;border-radius:4px"><div style="width:${max?n/max*100:0}%;background:${color};height:100%;border-radius:4px"></div></div></div>`}
+
+function viewOverview(){
+ const cnt=Object.fromEntries(SEVS.map(s=>[s,ALERTS.filter(a=>a.sev===s).length]));
+ const act=INC.filter(i=>!['Resolved','Closed'].includes(i.status)).length;
+ const smax=Math.max(...SEVS.map(s=>cnt[s]),1);
+ const sevBars=SEVS.slice(0,4).map(s=>barRow(s,cnt[s],smax,SC[s])).join('');
+ const types=TYPES.map(t=>({t,n:ALERTS.filter(a=>a.type===t).length})).sort((a,b)=>b.n-a.n);
+ const tmax=Math.max(...types.map(x=>x.n));
+ const recent=[...ALERTS].sort((a,b)=>b.ts-a.ts).slice(0,6);
+ $('#app').innerHTML=`<h1>Overview</h1><div class="sub">DEMO MODE · Mock data snapshot 2026-12-18 14:00 UTC. This is not live monitoring.</div>
+ <div class="grid kpis">${kpi('Total Alerts',ALERTS.length,'+12% vs previous 24h','#8b929c')}${kpi('Critical',cnt.critical,'-1 vs previous 24h',SC.critical)}${kpi('High',cnt.high,'+2 vs previous 24h',SC.high)}${kpi('Medium',cnt.medium,'0 vs previous 24h',SC.medium)}${kpi('Low',cnt.low,'-3 vs previous 24h',SC.low)}${kpi('Active Incidents',act,'1 opened in last 24h',SC.critical)}</div>
+ <div class="grid two">
+  <div class="card"><h2>Alerts by Severity</h2>${sevBars}</div>
+  <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2>Alerts Over Time</h2><select id="rng"><option value="6" ${rangeH===6?'selected':''}>Last 6 hours</option><option value="24" ${rangeH===24?'selected':''}>Last 24 hours</option></select></div><div id="line"></div><div class="legend"><span><i style="background:#8b929c"></i>All alerts</span><span><i style="background:#f97316"></i>Critical + High</span></div></div>
+ </div>
+ <div class="grid" style="margin-top:12px">
+  <div class="card"><h2>Attack Types Distribution</h2>${types.map(x=>barRow(x.t,x.n,tmax,'#3b82f6')).join('')}</div>
+  <div class="card tw"><h2>Recent Security Events</h2><table><thead><tr><th>Timestamp</th><th>Alert ID</th><th>Event</th><th>Severity</th><th>Source IP</th><th>Hostname</th><th>Status</th></tr></thead><tbody>${recent.map(a=>`<tr data-alert="${a.id}"><td>${fmt(a.ts)}</td><td>${a.id}</td><td>${esc(a.desc)}</td><td>${sevPill(a.sev)}</td><td>${a.srcIp}</td><td>${a.host}</td><td>${a.status}</td></tr>`).join('')}</tbody></table></div>
+ </div>`;
+ drawLine();
+}
+
+function drawLine(){
+ const el=$('#line'); if(!el)return;
+ const n=6,span=rangeH*3600000,start=NOW-span,w=span/n;
+ const all=Array(n).fill(0),hi=Array(n).fill(0);
+ ALERTS.forEach(a=>{const i=Math.floor((a.ts-start)/w);if(i>=0&&i<n){all[i]++;if(a.sev==='critical'||a.sev==='high')hi[i]++}});
+ const max=Math.max(1,...all);
+ const X=i=>40+i*(520/(n-1)),Y=v=>150-v/max*120;
+ const pts=arr=>arr.map((v,i)=>`${X(i)},${Y(v)}`).join(' ');
+ const labels=all.map((_,i)=>`<text x="${X(i)}" y="172" text-anchor="middle" fill="#8b929c" font-size="10">${new Date(start+(i+1)*w).toISOString().slice(11,16)}</text>`).join('');
+ el.innerHTML=`<svg viewBox="0 0 600 185" width="100%">
+ <line x1="40" y1="150" x2="560" y2="150" stroke="#23272d"/>
+ <text x="34" y="154" text-anchor="end" fill="#8b929c" font-size="10">0</text><text x="34" y="34" text-anchor="end" fill="#8b929c" font-size="10">${max}</text>
+ <polyline fill="none" stroke="#8b929c" stroke-width="2" points="${pts(all)}"/>
+ <polyline fill="none" stroke="#f97316" stroke-width="2" points="${pts(hi)}"/>
+ ${all.map((v,i)=>`<circle cx="${X(i)}" cy="${Y(v)}" r="3" fill="#8b929c"/>`).join('')}${labels}</svg>`;
+}
+
+function viewAlerts(){
+ $('#app').innerHTML=`<h1>Security Alerts</h1><div class="sub">DEMO MODE · ${ALERTS.length} mock alerts</div>
+ <div class="toolbar">
+  <input id="fq" placeholder="Search ID, description, IP, host, process" style="flex:1;min-width:220px" value="${esc(F.q)}">
+  <select data-f="sev"><option value="">All severities</option>${SEVS.map(s=>`<option ${F.sev===s?'selected':''}>${s}</option>`).join('')}</select>
+  <select data-f="type"><option value="">All types</option>${TYPES.map(t=>`<option ${F.type===t?'selected':''}>${esc(t)}</option>`).join('')}</select>
+  <select data-f="status"><option value="">All statuses</option>${STATUSES.map(s=>`<option ${F.status===s?'selected':''}>${s}</option>`).join('')}</select>
+  <select data-f="time"><option value="">Any time</option>${[1,6,24].map(h=>`<option value="${h}" ${F.time==h?'selected':''}>Last ${h}h</option>`).join('')}</select>
+  <input data-f="src" placeholder="Source IP" value="${esc(F.src)}">
+  <input data-f="host" placeholder="Hostname" value="${esc(F.host)}">
+ </div>
+ <div class="card tw"><table><thead><tr id="th"></tr></thead><tbody id="tb"></tbody></table><div id="pg"></div></div>`;
+ renderAlerts();
+}
+
+function renderAlerts(){
+ const q=F.q.toLowerCase();
+ let rows=ALERTS.filter(a=>
+  (!q||[a.id,a.desc,a.srcIp,a.host,a.proc,a.type].join(' ').toLowerCase().includes(q))&&
+  (!F.sev||a.sev===F.sev)&&(!F.type||a.type===F.type)&&(!F.status||a.status===F.status)&&
+  (!F.src||a.srcIp.includes(F.src))&&(!F.host||a.host.toLowerCase().includes(F.host.toLowerCase()))&&
+  (!F.time||NOW-a.ts<=F.time*3600000));
+ const rk=a=>SORT.k==='sev'?SEVS.indexOf(a.sev):a[SORT.k];
+ rows.sort((a,b)=>{const x=rk(a),y=rk(b);return (x>y?1:x<y?-1:0)*SORT.d});
+ const pages=Math.max(1,Math.ceil(rows.length/8));PAGE=Math.min(PAGE,pages);
+ const slice=rows.slice((PAGE-1)*8,PAGE*8);
+ $('#th').innerHTML=COLS.map(([k,l])=>`<th data-sort="${k}">${l}${SORT.k===k?(SORT.d>0?' ▲':' ▼'):''}</th>`).join('');
+ $('#tb').innerHTML=slice.length?slice.map(a=>`<tr data-alert="${a.id}"><td>${fmt(a.ts)}</td><td>${a.id}</td><td>${sevPill(a.sev)}</td><td>${esc(a.type)}</td><td>${esc(a.desc)}</td><td>${a.srcIp}</td><td>${a.host}</td><td>${a.status}</td></tr>`).join(''):`<tr><td colspan="8"><div class="empty">No alerts match these filters.</div></td></tr>`;
+ $('#pg').innerHTML=`<div class="pager"><span>${rows.length} results</span><button data-pg="-1" ${PAGE<=1?'disabled':''}>Prev</button><span>Page ${PAGE} / ${pages}</span><button data-pg="1" ${PAGE>=pages?'disabled':''}>Next</button></div>`;
+}
+
+function openDrawer(h){const d=$('#drawer');d.innerHTML=`<div style="display:flex;justify-content:flex-end"><button id="closeD">Close</button></div>`+h;d.classList.add('open')}
+function closeDrawer(){$('#drawer').classList.remove('open');OPEN=null}
+
+function openAlert(id){
+ const a=ALERTS.find(x=>x.id===id);if(!a)return;OPEN={alert:id};
+ const rel=ALERTS.filter(x=>x.host===a.host&&x.id!==a.id);
+ const det=[['Alert ID',esc(a.id)],['Timestamp',fmt(a.ts)],['Severity',sevPill(a.sev)],['Description',esc(a.desc)],['Source IP',esc(a.srcIp)],['Destination IP',esc(a.dstIp)],['Hostname',esc(a.host)],['Operating System',esc(a.os)],['Process Name',esc(a.proc)],['Process ID',a.pid],['Parent Process',esc(a.parent)],['MITRE ATT&CK',`${esc(a.mitre)} · ${esc(MITRE[a.mitre]||'')}`],['Rule ID',esc(a.rule)],['Detection Source',esc(a.source)]];
+ openDrawer(`<h2>Alert ${esc(a.id)}</h2>
+ <dl>${det.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+ <h2>Raw Event Details</h2><pre style="background:#0d0f12;padding:10px;border-radius:6px;overflow:auto;font-size:12px">${esc(a.raw)}</pre>
+ <h2 style="margin-top:14px">Investigation</h2>
+ <div class="lbl">Status</div>
+ <select data-alert-status="${a.id}" style="width:100%;margin:4px 0 10px">${STATUSES.map(s=>`<option ${s===a.status?'selected':''}>${s}</option>`).join('')}</select>
+ <div class="lbl">Analyst observations and notes (saved in this browser)</div>
+ <textarea data-alert-note="${a.id}" placeholder="Document what you observed...">${esc(NOTES[a.id]||'')}</textarea>
+ <h2 style="margin-top:14px">Recommended Investigation Steps</h2><p style="margin:0 0 12px">${esc(RECS[a.type]||'Validate the detection and document findings.')}</p>
+ <h2>Related Events on ${esc(a.host)}</h2>
+ ${rel.length?rel.map(x=>`<div class="row" data-alert="${x.id}">${x.id} · ${sevPill(x.sev)} · ${esc(x.desc)}</div>`).join(''):'<div class="empty">No related events on this host.</div>'}
+ <div style="margin-top:14px"><button class="pri" data-create-inc="${a.id}">Create incident from alert</button></div>`);
+}
+
+function viewIncidents(){
+ $('#app').innerHTML=`<h1>Incidents</h1><div class="sub">DEMO MODE · Incidents are stored in this browser's localStorage</div>
+ <div class="card" style="margin-bottom:12px"><h2>Create Incident</h2>
+  <div class="toolbar" style="margin:0">
+   <input id="ni-title" placeholder="Incident title" style="flex:2;min-width:220px">
+   <select id="ni-sev">${SEVS.slice(0,4).map(s=>`<option>${s}</option>`).join('')}</select>
+   <input id="ni-host" placeholder="Affected endpoint">
+   <input id="ni-src" placeholder="Source IP">
+   <input id="ni-an" placeholder="Assigned analyst">
+  </div>
+  <textarea id="ni-desc" placeholder="Description" style="margin:8px 0"></textarea>
+  <button class="pri" id="ni-go">Create incident</button></div>
+ <div class="card tw"><table><thead><tr><th>Incident ID</th><th>Title</th><th>Severity</th><th>Status</th><th>Analyst</th><th>Endpoint</th><th>Created</th></tr></thead><tbody>${INC.length?INC.map(i=>`<tr data-inc="${i.id}"><td>${i.id}</td><td>${esc(i.title)}</td><td>${sevPill(i.sev)}</td><td><select data-inc-status="${i.id}">${INC_STATUSES.map(s=>`<option ${s===i.status?'selected':''}>${s}</option>`).join('')}</select></td><td>${esc(i.analyst)}</td><td>${esc(i.host)}</td><td>${fmt(i.created)}</td></tr>`).join(''):'<tr><td colspan="7"><div class="empty">No incidents yet.</div></td></tr>'}</tbody></table></div>`;
+}
+
+function openIncident(id){
+ const i=INC.find(x=>x.id===id);if(!i)return;OPEN={inc:id};
+ const rel=i.alerts.map(x=>ALERTS.find(a=>a.id===x)).filter(Boolean);
+ const mitre=[...new Set(rel.map(a=>a.mitre))];
+ const log=[...i.log].sort((a,b)=>a.t-b.t);
+ openDrawer(`<h2>${esc(i.id)}</h2><div style="font-size:15px;margin-bottom:10px">${esc(i.title)}</div>
+ <dl><dt>Severity</dt><dd>${sevPill(i.sev)}</dd>
+ <dt>Status</dt><dd><select data-inc-status="${i.id}">${INC_STATUSES.map(s=>`<option ${s===i.status?'selected':''}>${s}</option>`).join('')}</select></dd>
+ <dt>Analyst</dt><dd>${esc(i.analyst)}</dd><dt>Endpoint</dt><dd>${esc(i.host)}</dd><dt>Source IP</dt><dd>${esc(i.srcIp)}</dd><dt>Created</dt><dd>${fmt(i.created)}</dd></dl>
+ <h2>Description</h2><p style="margin:0 0 12px">${esc(i.desc)}</p>
+ <h2>Related Alerts</h2>${rel.map(a=>`<div class="row" data-alert="${a.id}">${a.id} · ${esc(a.desc)}</div>`).join('')||'<div class="empty">None linked.</div>'}
+ <h2 style="margin-top:12px">MITRE ATT&CK Mapping</h2><p style="margin:0 0 12px">${mitre.map(m=>`${esc(m)} ${esc(MITRE[m]||'')}`).join('<br>')||'None'}</p>
+ <h2>Recommended Response Actions</h2><p style="margin:0 0 12px">${(RESP[i.sev]||[]).map(esc).join('<br>')}</p>
+ <h2>Timeline and Notes</h2>
+ <div style="font-size:13px">${log.map(l=>`<div class="row" style="cursor:default"><span class="lbl">${fmt(l.t)} · ${l.kind}</span><br>${esc(l.text)}</div>`).join('')}</div>
+ <h2 style="margin-top:12px">Add Analyst Note</h2>
+ <textarea id="noteText"></textarea>
+ <div style="margin-top:6px"><button class="pri" data-add-note="${i.id}">Add note</button></div>`);
+}
+
+function addNote(id){
+ const i=INC.find(x=>x.id===id);const v=($('#noteText').value||'').trim();
+ if(!v){toast('Note is empty');return}
+ i.log.push({t:Date.now(),kind:'note',text:v});saveInc();toast('Note added');refresh();
+}
+function setIncStatus(id,s){
+ const i=INC.find(x=>x.id===id);if(!i||i.status===s)return;
+ i.status=s;i.log.push({t:Date.now(),kind:'status',text:`Status changed to ${s}.`});saveInc();toast(`${i.id} set to ${s}`);refresh();
+}
+function setAlertStatus(id,s){
+ const a=ALERTS.find(x=>x.id===id);if(!a)return;a.status=s;STAT[id]=s;jset('socc.alertStatus',STAT);toast(`${id} set to ${s}`);refresh();
+}
+function nextId(){return 'INC-2026-'+String(INC.length+1).padStart(3,'0')}
+function createIncident(o){
+ const inc={id:nextId(),title:o.title,sev:o.sev,status:'New',analyst:o.analyst||'Unassigned',host:o.host||'Unspecified',srcIp:o.srcIp||'Unspecified',desc:o.desc||'',alerts:o.alerts||[],created:Date.now(),log:[{t:Date.now(),kind:'system',text:o.alerts&&o.alerts.length?`Created from ${o.alerts.join(', ')}.`:'Incident created manually.'}]};
+ INC.unshift(inc);saveInc();return inc;
+}
+function createIncidentForm(){
+ const title=$('#ni-title').value.trim();
+ if(!title){toast('Title is required');return}
+ createIncident({title,sev:$('#ni-sev').value,host:$('#ni-host').value.trim(),srcIp:$('#ni-src').value.trim(),analyst:$('#ni-an').value.trim(),desc:$('#ni-desc').value.trim()});
+ toast('Incident created');refresh();
+}
+function createIncidentFromAlert(aid){
+ const a=ALERTS.find(x=>x.id===aid);if(!a)return;
+ const inc=createIncident({title:a.desc,sev:a.sev,host:a.host,srcIp:a.srcIp,desc:`Created from ${aid} (${a.type}, ${a.mitre}).`,alerts:[aid]});
+ toast(`Created ${inc.id}`);location.hash='incidents';route();
+}
+
+const VIEWS={overview:viewOverview,alerts:viewAlerts,incidents:viewIncidents};
+function route(){
+ VIEW=(location.hash||'#overview').slice(1);if(!VIEWS[VIEW])VIEW='overview';
+ closeDrawer();
+ document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.r===VIEW));
+ VIEWS[VIEW]();
+}
+function render(){if(VIEW==='alerts'&&$('#tb'))renderAlerts();else VIEWS[VIEW]()}
+function refresh(){
+ const o=OPEN;render();
+ if(o&&o.inc)openIncident(o.inc);else if(o&&o.alert)openAlert(o.alert);
+}
+
+document.addEventListener('click',e=>{
+ const t=e.target;
+ if(t.closest('#closeD')){closeDrawer();return}
+ const pg=t.closest('[data-pg]');if(pg){PAGE=Math.max(1,PAGE+ +pg.dataset.pg);renderAlerts();return}
+ const th=t.closest('th[data-sort]');if(th){const k=th.dataset.sort;if(SORT.k===k)SORT.d*=-1;else{SORT.k=k;SORT.d=1}renderAlerts();return}
+ if(t.closest('#ni-go')){createIncidentForm();return}
+ const ci=t.closest('[data-create-inc]');if(ci){createIncidentFromAlert(ci.dataset.createInc);return}
+ const an=t.closest('[data-add-note]');if(an){addNote(an.dataset.addNote);return}
+ if(t.closest('select,input,textarea,button'))return;
+ const r=t.closest('[data-alert]');if(r){openAlert(r.dataset.alert);return}
+ const i=t.closest('[data-inc]');if(i){openIncident(i.dataset.inc)}
+});
+document.addEventListener('change',e=>{
+ const t=e.target;
+ if(t.id==='rng'){rangeH=+t.value;drawLine();return}
+ if(t.dataset.alertStatus){setAlertStatus(t.dataset.alertStatus,t.value);return}
+ if(t.dataset.incStatus){setIncStatus(t.dataset.incStatus,t.value);return}
+ if(t.dataset.f){F[t.dataset.f]=t.value;PAGE=1;renderAlerts();return}
+});
+document.addEventListener('input',e=>{
+ const t=e.target;
+ if(t.id==='fq'){F.q=t.value;PAGE=1;renderAlerts();return}
+ if(t.dataset.f&&t.tagName==='INPUT'){F[t.dataset.f]=t.value;PAGE=1;renderAlerts();return}
+ if(t.dataset.alertNote){NOTES[t.dataset.alertNote]=t.value;jset('socc.alertNotes',NOTES)}
+});
+window.addEventListener('hashchange',route);
+route();
+</script>
+</body></html>
